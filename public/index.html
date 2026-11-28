@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101117">
+  <title>Perxona · Semantic Call</title>
+  <link rel="stylesheet" href="/css/styles.css">
+  <script type="module" src="/js/main.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-brand"><span class="brand-mark" aria-hidden="true">◈</span> Perxona</div>
+    <span class="site-section">Semantic Call</span>
+    <button type="button" id="leave" class="leave-button" hidden>Leave call</button>
+  </header>
+  <main class="call-layout">
+    <section id="stage" class="call-stage" aria-label="Call stage">
+      <div id="avatar" class="avatar-surface"></div>
+      <div class="stage-overlay">
+        <div class="stage-state">
+          <p id="call-status" role="status">Ready to join</p>
+          <p id="peer-name" hidden></p>
+        </div>
+        <p id="avatar-status" role="status" hidden></p>
+      </div>
+      <div class="stage-center">
+        <div id="stage-placeholder" class="stage-placeholder" hidden></div>
+        <div id="join"></div>
+      </div>
+      <div class="stage-footer">
+        <p id="caption" class="caption" aria-live="polite" lang="ja" hidden></p>
+        <button id="audio-resume" type="button" hidden>Enable audio</button>
+        <p id="mic-status" role="status" hidden></p>
+      </div>
+    </section>
+    <aside id="hud" aria-label="Call network statistics"></aside>
+  </main>
+</body>
+</html>

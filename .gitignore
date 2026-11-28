@@ -1,0 +1,8 @@
+node_modules/
+.env
+vendor/
+.worktrees/
+scripts/out/
+public/probes/
+voice.*
+.DS_Store
