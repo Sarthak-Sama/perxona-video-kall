@@ -430,3 +430,40 @@ button:not(:disabled), select:not(:disabled), input[type="checkbox"]:not(:disabl
   .leave-button { padding-inline: 7px; }
   .stage-center { padding-inline: 10px; }
 }
+
+.conversation {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+.conversation > section {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  min-width: 0;
+  padding: 16px;
+}
+.conversation h2 { font-size: 18px; margin-bottom: 10px; }
+.conversation dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.conversation dt, .line-status, #line-empty, #meeting-status { color: var(--muted); font-size: 13px; }
+.conversation dd, #flagged-line { overflow-wrap: anywhere; }
+.conversation button {
+  background: var(--surface-raised);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 10px;
+}
+.conversation button:hover:not(:disabled) { border-color: var(--accent); }
+.conversation button:disabled { opacity: .55; }
+#confirm-meeting { margin: 12px 0 4px; }
+#meeting-status:empty { display: none; }
+#flagged-line, .line-fallback { color: var(--accent); }
+.line-fallback { display: block; font-size: 12px; }
+#line-history { list-style: none; padding: 0; margin: 0; max-height: 470px; overflow-y: auto; }
+#line-history li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#line-history li.is-flagged { border-left: 2px solid var(--accent); padding-left: 8px; }
+#line-history summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+#line-history button { margin: 5px 0 0 7px; }
+.call-layout:has(.conversation:not([hidden])) #hud { grid-column: 1 / -1; }
+@media (max-width: 760px) { #line-history { max-height: 350px; } }

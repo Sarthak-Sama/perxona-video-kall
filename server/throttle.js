@@ -52,18 +52,20 @@ export function createDownlink(socket) {
     credit = Math.min(0, credit);
   }
 
-  function enqueue(frames, current, speech = false) {
+  function enqueue(frames, current, speech = false, priority = false) {
     if (socket.readyState !== WebSocket.OPEN) return false;
     pump();
     if (speech && speechQueued >= MAX_QUEUED_SPEECH) return false;
-    const entries = frames.map((data) => ({ data, bytes: wireBytes(data), current }));
+    const entries = frames.map((data) => ({ data, bytes: wireBytes(data), current, speech }));
     const bytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
     if (bytesQueued + bytes > MAX_BUFFERED_BYTES) return false;
     if (speech) {
       entries.at(-1).speechEnd = true;
       speechQueued++;
     }
-    queue.push(...entries);
+    const firstSpeech = priority ? queue.findIndex((entry) => entry.speech) : -1;
+    if (firstSpeech < 0) queue.push(...entries);
+    else queue.splice(firstSpeech, 0, ...entries);
     bytesQueued += bytes;
     pump();
     return true;
@@ -72,6 +74,10 @@ export function createDownlink(socket) {
   return {
     send(data, current = () => true) {
       return enqueue([data], current);
+    },
+
+    sendCaption(data, current) {
+      return enqueue([data], current, false, true);
     },
 
     sendSpeech(metadata, audio, current) {

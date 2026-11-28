@@ -35,6 +35,21 @@
         <p id="mic-status" role="status" hidden></p>
       </div>
     </section>
+    <section id="conversation" class="conversation" aria-label="Conversation" hidden>
+      <section id="meeting-card">
+        <h2>Meeting plan</h2>
+        <dl><div><dt>Place · 場所</dt><dd data-field="place-en" lang="en">—</dd><dd data-field="place-ja" lang="ja">—</dd></div>
+        <div><dt>Time · 時間</dt><dd data-field="time-en" lang="en">—</dd><dd data-field="time-ja" lang="ja">—</dd></div></dl>
+        <button id="confirm-meeting" type="button" disabled>Confirm plan</button>
+        <p id="meeting-status" role="status"></p>
+      </section>
+      <section aria-label="Recent translations">
+        <h2>Conversation</h2>
+        <p id="flagged-line" role="status" hidden></p>
+        <p id="line-empty">Translated lines will appear here.</p>
+        <ol id="line-history" aria-label="Newest translation first"></ol>
+      </section>
+    </section>
     <aside id="hud" aria-label="Call network statistics"></aside>
   </main>
 </body>

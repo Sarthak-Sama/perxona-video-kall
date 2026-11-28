@@ -11,6 +11,8 @@ import { createDownlink } from './throttle.js';
 import { createScribeSessions, createTokenMinter } from './tokens.js';
 import { createTranslator } from './translate.js';
 import { createSynthesizer } from './tts.js';
+import { readIdentities } from './identities.js';
+import { createMeeting, createMeetingExtractor } from './meeting.js';
 
 const DEFAULT_PRESENTER_URL = 'https://cdn.perxona.ai/asia/prod/connect/latest/widget/entry/presenter.js';
 const MAX_ACTIVE_JOBS = 2;
@@ -48,6 +50,7 @@ export function createRelay({
   translate = createTranslator(env, logger),
   synthesize = createSynthesizer(env),
   mintToken = createTokenMinter(env),
+  extractMeeting = createMeetingExtractor(env),
 } = {}) {
   const app = express();
   const server = createServer(app);
@@ -57,8 +60,10 @@ export function createRelay({
   const jobs = [];
   let activeJobs = 0;
 
+  const identities = readIdentities(env);
   const vad = Number(env.SCRIBE_VAD_SECONDS || 0.45);
   const config = {
+    identities: identities.map(({ id, name, avatarId }) => ({ id, name, avatarId })),
     presenterUrl: env.PRESENTER_URL || DEFAULT_PRESENTER_URL,
     avatarId: env.PERXONA_AVATAR_ID || '',
     sceneId: env.PERXONA_SCENE_ID || '',
@@ -104,7 +109,7 @@ export function createRelay({
   }
 
   function describePeer(client, state) {
-    return { t: 'peer', state, name: client.name, avatarId: client.avatarId, pairId: client.call?.id };
+    return { t: 'peer', state, name: client.name, identityName: client.identity?.name, avatarId: client.avatarId, pairId: client.call?.id };
   }
 
   function join(client, message) {
@@ -119,14 +124,27 @@ export function createRelay({
       sendError(client, 'invalid_join', 'Choose a valid room, name and languages.');
       return;
     }
+    const identity = message.identityId ? identities.find(({ id }) => id === message.identityId) : identities[0];
+    if (!identity) {
+      sendError(client, 'invalid_identity', 'Choose a voice and avatar preset.');
+      return;
+    }
     if (!rooms.join(client, room)) {
       sendError(client, 'room_full', 'This room already has two callers.');
       return;
     }
-    Object.assign(client, { name, lang, listenLang, avatarId: shortString(message.avatarId, 128) || config.avatarId });
+    Object.assign(client, { name, lang, listenLang, identity, avatarId: identity?.avatarId || config.avatarId });
     if (message.capture !== false) client.scribeSession = scribe.open(client);
     send(client, { t: 'joined', scribeSession: client.scribeSession });
     if (client.peer) {
+      const call = client.call;
+      const members = [client, client.peer];
+      Object.assign(call, { captions: new Map(), pendingCaptions: [], sequence: 0, audioEpoch: 0, contextTurns: [] });
+      call.meeting = createMeeting(extractMeeting, call.lifetime.signal, () => {
+        for (const member of members) {
+          send(member, { t: 'meeting', pairId: call.id, ...call.meeting.snapshot(member) }, () => !call.lifetime.signal.aborted);
+        }
+      }, logger);
       send(client, describePeer(client.peer, 'joined'));
       send(client.peer, describePeer(client, 'joined'));
     }
@@ -155,44 +173,91 @@ export function createRelay({
     client.partialTimer = setTimeout(() => stopSpeaking(client), PARTIAL_EXPIRY_MS);
   }
 
+  function audible(job) {
+    return !job.signal.aborted && job.epoch === job.call.audioEpoch;
+  }
+
+  function lineAudio(job, status) {
+    send(job.peer, { t: 'lineAudio', pairId: job.call.id, lineId: job.lineId, status }, () => !job.signal.aborted);
+  }
+
+  function flushCaptions(call) {
+    while (call.pendingCaptions[0]?.caption) {
+      const job = call.pendingCaptions.shift();
+      call.captions.set(job.lineId, { line: job.caption, job });
+      if (call.captions.size > 24) call.captions.delete(call.captions.keys().next().value);
+      for (const member of [job.client, job.peer]) {
+        member.link.sendCaption(JSON.stringify({ ...job.caption, own: member === job.client }), () => !job.signal.aborted);
+      }
+      if (!audible(job)) lineAudio(job, 'skipped');
+      job.releaseCaption();
+    }
+  }
+
   function flushResults(client) {
     while (client.utterances[0]?.done) {
       const job = client.utterances.shift();
-      if (job.signal.aborted) continue;
+      if (!audible(job)) continue;
       const { peer, message, audio } = job;
       if (job.failed) {
-        sendError(client, 'speech_unavailable', 'Speech synthesis failed. Try another sentence.', { id: job.id, direction: 'send' });
+        lineAudio(job, 'unavailable');
         sendError(peer, 'speech_unavailable', 'The incoming speech could not be synthesized.', { id: job.id, direction: 'receive' });
         continue;
       }
       message.lat.tSend = Date.now();
-      if (!peer.link.sendSpeech(JSON.stringify(message), audio, () => !job.signal.aborted)) {
-        sendError(client, 'downlink_busy', 'The listener’s link could not keep up.', { id: job.id, direction: 'send' });
+      if (!peer.link.sendSpeech(JSON.stringify(message), audio, () => audible(job))) {
+        lineAudio(job, 'skipped');
         sendError(peer, 'downlink_busy', 'An incoming utterance was skipped because the link was busy.', { id: job.id, direction: 'receive' });
       }
     }
   }
 
   async function runJob(job) {
-    const { client, peer, id, text, signal, lat } = job;
+    const { client, peer, id, text, signal, lat, call, lineId } = job;
+    let result;
     try {
-      const result = await translate({ text, sourceLang: client.lang, targetLang: peer.listenLang, signal });
-      if (signal.aborted) return;
-      lat.tLlm = Date.now();
-      const speech = await synthesize({ text: result.text, lang: result.lang, signal });
-      if (signal.aborted) return;
+      result = await translate({ text, sourceLang: client.lang, targetLang: peer.listenLang, signal, clarification: job.clarification });
+    } catch {
+      result = { text, lang: client.lang, emo: 'neutral', fallback: client.lang !== peer.listenLang };
+    }
+    if (signal.aborted) return;
+    lat.tLlm = Date.now();
+    job.caption = { t: 'caption', id, lineId, pairId: call.id, speaker: client.name, src: text, srcLang: client.lang,
+      text: result.text, lang: result.lang, fallback: result.fallback };
+    flushCaptions(call);
+    const release = () => job.releaseCaption();
+    signal.addEventListener('abort', release, { once: true });
+    try {
+      await job.captionReady;
+      if (!audible(job)) return;
+      const audioSignal = AbortSignal.any([signal, job.audioController.signal]);
+      const speech = await synthesize({ text: result.text, lang: result.lang, signal: audioSignal, voiceId: client.identity?.voiceId });
+      if (!audible(job)) return;
       lat.tTts = Date.now();
       job.audio = encodeAudioFrame(id, speech.mp3Buffer);
-      job.message = {
-        t: 'say', id, src: text, text: result.text, emo: result.emo, dur: speech.durMs,
-        align: speech.align, lang: result.lang, fallback: result.fallback, lat,
-      };
+      job.message = { ...job.caption, t: 'say', emo: result.emo, dur: speech.durMs, align: speech.align, lat };
     } catch (error) {
-      if (!signal.aborted) logger.warn(`Utterance ${id} failed: ${error.message}`);
+      if (audible(job)) logger.warn(`Utterance ${id} failed: ${error.message}`);
       job.failed = true;
     } finally {
+      signal.removeEventListener('abort', release);
       job.done = true;
       if (!signal.aborted) flushResults(client);
+    }
+  }
+
+  function clarify(client, message) {
+    const call = client.call;
+    const entry = call?.captions.get(message.lineId);
+    if (!entry || message.pairId !== call.id) return;
+    call.audioEpoch++;
+    call.flagged = entry.line;
+    call.contextTurns.length = 0;
+    for (const member of [client, client.peer]) {
+      for (const job of member.utterances) job.audioController.abort();
+      // Discard old bursts before publishing the new clarification.
+      member.link.discardStale();
+      send(member, { t: 'clarification', pairId: call.id, lineId: entry.line.lineId, src: entry.line.src, text: entry.line.text, by: client.name });
     }
   }
 
@@ -224,7 +289,22 @@ export function createRelay({
     }
     client.lastId = id;
     const lat = { tEnd, ...(Number.isFinite(tCommit) && { tCommit }), tRecv, ...(estimated === true && { estimated }) };
-    const job = { client, peer: client.peer, id, text, lat, signal: client.call.lifetime.signal };
+    const call = client.call;
+    const caption = Promise.withResolvers();
+    const turn = { text, lang: client.lang };
+    const clarification = call.flagged && {
+      flagged: { src: call.flagged.src, text: call.flagged.text },
+      dialogue: call.contextTurns.slice(),
+    };
+    if (call.flagged) {
+      call.contextTurns.push(turn);
+      if (call.contextTurns.length > 6) call.contextTurns.shift();
+    }
+    const job = { client, peer: client.peer, call, id, text, lat, lineId: String(++call.sequence), epoch: call.audioEpoch,
+      signal: call.lifetime.signal, audioController: new AbortController(), clarification,
+      captionReady: caption.promise, releaseCaption: caption.resolve };
+    call.pendingCaptions.push(job);
+    call.meeting.accept(turn);
     client.utterances.push(job);
     jobs.push(job);
     runWaitingJobs();
@@ -247,6 +327,12 @@ export function createRelay({
         break;
       case 'partial':
         partial(client, message);
+        break;
+      case 'clarify':
+        clarify(client, message);
+        break;
+      case 'confirm':
+        if (client.call?.id === message.pairId) client.call?.meeting.confirm(client, message.revision);
         break;
       case 'utt':
         utterance(client, message);

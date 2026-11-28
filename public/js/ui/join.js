@@ -18,6 +18,9 @@ export function mountJoin(el, onJoin) {
         <label>Display name
           <input name="name" placeholder="Your name" autocomplete="nickname" maxlength="40" required>
         </label>
+        <label id="identity-option" hidden>Voice and avatar
+          <select name="identityId"></select>
+        </label>
         <div class="join-languages">
           <label><span data-speak-label>I speak</span>
             <select name="lang">${languageOptions}</select>
@@ -37,10 +40,29 @@ export function mountJoin(el, onJoin) {
   `;
 
   const form = el.querySelector('form');
-  const { room, name, lang, listenLang, capture } = form.elements;
+  const { room, name, lang, listenLang, capture, identityId } = form.elements;
   const speakLabel = form.querySelector('[data-speak-label]');
   const error = form.querySelector('.join-error');
   const button = form.querySelector('.join-button');
+  const query = new URLSearchParams(location.search);
+  const invitedRoom = query.get('room');
+  if (invitedRoom && ROOM_PATTERN.test(invitedRoom)) room.value = invitedRoom;
+  let storedIdentity = '';
+  try { storedIdentity = localStorage.getItem('perxona-identity') || ''; } catch {}
+  function setIdentities(identities) {
+    identityId.replaceChildren();
+    identities.forEach(({ id, name }) => identityId.add(new Option(name, id)));
+    if (identities.some(({ id }) => id === storedIdentity)) identityId.value = storedIdentity;
+    form.querySelector('#identity-option').hidden = identities.length < 2;
+    if (identities.length === 2 && !form.matches('[aria-busy="true"]')) {
+      lang.value = listenLang.value = identityId.selectedIndex === 1 ? 'ja' : 'en';
+    }
+  }
+  identityId.addEventListener('change', () => {
+    try { localStorage.setItem('perxona-identity', identityId.value); } catch {}
+    const language = identityId.selectedIndex === 1 ? 'ja' : 'en';
+    lang.value = listenLang.value = language;
+  });
   lang.value = 'en';
   listenLang.value = 'ja';
 
@@ -73,8 +95,11 @@ export function mountJoin(el, onJoin) {
     name.setCustomValidity(displayName ? '' : 'Enter a display name.');
     if (!form.reportValidity()) return;
 
-    onJoin({ room: roomId, name: displayName, lang: lang.value, listenLang: listenLang.value, capture: capture.checked });
+    if (identityId.value) {
+      try { localStorage.setItem('perxona-identity', identityId.value); } catch {}
+    }
+    onJoin({ identityId: identityId.value || undefined, room: roomId, name: displayName, lang: lang.value, listenLang: listenLang.value, capture: capture.checked });
   });
 
-  return { setBusy, setError };
+  return { setBusy, setError, setIdentities };
 }

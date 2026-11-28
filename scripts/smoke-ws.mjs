@@ -46,8 +46,8 @@ const audio = (id) => (message) => message?.audio && message.id === id;
 const peer = (state) => (message) => type('peer')(message) && message.state === state;
 const speaking = (on) => (message) => type('speaking')(message) && message.on === on;
 
-function join(client, name, capture = false) {
-  client.send({ t: 'join', room, name, lang: 'en', listenLang: 'ja', capture });
+function join(client, name, capture = false, options = {}) {
+  client.send({ t: 'join', room, name, lang: 'en', listenLang: 'ja', capture, ...options });
   return client.next(type('joined'));
 }
 
@@ -77,16 +77,21 @@ function fixtureRelay() {
     PERXONA_CONNECT_PUBLISHABLE_KEY: 'fixture-publishable',
     PERXONA_CONNECT_SECRET_KEY: 'fixture-secret',
     PERXONA_AVATAR_ID: 'fixture-avatar',
+    CALL_IDENTITIES: JSON.stringify([
+      { id: 'english', name: 'English caller', avatarId: 'avatar-a', voiceId: 'voice-a' },
+      { id: 'japanese', name: 'Japanese caller', avatarId: 'avatar-b', voiceId: 'voice-b' },
+    ]),
   };
   return createRelay({
     env,
     logger: { warn() {} },
     translate: async ({ text, targetLang }) => {
       if (text === 'Waiting for a replacement peer.') await delay(300);
-      if (text === 'First sentence.') await delay(100);
-      return { text: text === 'Make TTS fail.' ? text : 'こんにちは。', emo: 'neutral', lang: targetLang, fallback: false };
+      return { text: text === 'Make TTS fail.' ? text : text === 'First sentence.' ? '最初です。' : targetLang === 'en' ? 'Thank you.' : 'こんにちは。', emo: 'neutral', lang: targetLang, fallback: false };
     },
-    synthesize: async ({ text }) => {
+    synthesize: async ({ text, voiceId }) => {
+      assert.equal(voiceId, text === 'Thank you.' ? 'voice-b' : 'voice-a');
+      if (text === '最初です。') await delay(100);
       if (text === 'Make TTS fail.') throw new Error('Fixture failure.');
       return {
         mp3Buffer, durMs: 5016,
@@ -94,6 +99,10 @@ function fixtureRelay() {
       };
     },
     mintToken: async () => 'fixture-single-use-token',
+    extractMeeting: async ({ dialogue }) => ({
+      place: { en: 'Tokyo Station', ja: '東京駅' },
+      time: dialogue.some(({ text }) => text.includes('7:50')) ? { en: '7:50', ja: '7時50分' } : { en: '7:15', ja: '7時15分' },
+    }),
   });
 }
 
@@ -132,6 +141,11 @@ async function testFixture({ a, b, url, capability, httpUrl }) {
   const afterFailure = b.entries.length;
   utterance(a, 3, 'Make TTS fail.');
   utterance(a, 4, 'The queue should recover.');
+  const failedCaption = await b.next((m) => m?.t === 'caption' && m.id === 3, afterFailure);
+  const failedLine = await b.next((m) => m?.t === 'lineAudio' && m.lineId === failedCaption.data.lineId, afterFailure);
+  assert.equal(failedLine.data.status, 'unavailable');
+  const nextCaption = await b.next((m) => m?.t === 'caption' && m.id === 4, afterFailure);
+  assert(failedCaption.at <= nextCaption.at);
   const failed = await b.next(type('error'), afterFailure);
   assert.equal(failed.data.code, 'speech_unavailable');
   assert.equal(failed.data.direction, 'receive');
@@ -173,19 +187,40 @@ async function testFixture({ a, b, url, capability, httpUrl }) {
   b.socket.close();
   await a.next(peer('left'));
   const replacement = await open(url);
-  await join(replacement, 'Replacement listener');
+  await join(replacement, 'Replacement listener', false, { lang: 'ja', identityId: 'japanese' });
   await replacement.next(peer('joined'));
   await a.next((message) => peer('joined')(message) && message.pairId !== originalPairId);
   assert.equal(a.pairId, replacement.pairId);
   utterance(a, 10, 'Late transcript for prior peer.', originalPairId);
   utterance(a, 11, 'A fresh peer only hears new speech.');
   await replacement.next(audio(11));
+  const proposal = (await replacement.next((m) => m?.t === 'meeting' && m.revision === 1 && !m.updating)).data;
+  for (const caller of [a, replacement]) caller.send({ t: 'confirm', pairId: caller.pairId, revision: proposal.revision });
+  await replacement.next((m) => m?.t === 'meeting' && m.confirmedCount === 2);
+  const flagged = (await replacement.next((m) => m?.t === 'caption' && m.id === 11)).data;
+  replacement.send({ t: 'clarify', lineId: flagged.lineId, pairId: replacement.pairId });
+  await a.next((m) => m?.t === 'clarification' && m.pairId === replacement.pairId);
+  utterance(a, 12, 'Make that 7:50.');
+  const corrected = (await replacement.next((m) => m?.t === 'meeting' && m.revision === 2)).data;
+  assert.equal(corrected.confirmedCount, 0);
+  assert.equal(corrected.time.en, '7:50');
+  await replacement.next(audio(12));
+  await joinReverse(a, replacement);
+
   await delay(350);
   assert(!replacement.entries.some(({ data }) => speech(9)(data) || audio(9)(data)));
   assert(!replacement.entries.some(({ data }) => speech(10)(data) || audio(10)(data)));
   a.socket.close();
   await replacement.next(peer('left'));
   assert.equal((await fetch(tokenUrl, { headers: auth })).status, 401);
+}
+
+async function joinReverse(english, japanese) {
+  const offset = english.entries.length;
+  utterance(japanese, 1, 'ありがとうございます。');
+  const reply = await english.next(speech(1), offset);
+  assert.equal(reply.data.lang, 'en');
+  await english.next(audio(1), offset);
 }
 
 async function run() {
@@ -203,7 +238,7 @@ async function run() {
     assert((await fetch(new URL('/api/config', httpUrl))).ok);
 
     const a = await open(url);
-    const { data: { scribeSession: capability } } = await join(a, 'Caller', !live);
+    const { data: { scribeSession: capability } } = await join(a, 'Caller', !live, live ? {} : { listenLang: 'en' });
     const b = await open(url);
     const joined = await join(b, 'Listener');
     assert.equal(joined.data.scribeSession, undefined);

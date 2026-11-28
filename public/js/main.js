@@ -6,6 +6,7 @@ import { startStt as startWebSpeech } from './capture/stt-webspeech.js';
 import { createNet } from './net.js';
 import { MAX_UTTERANCE_CHARS, PARTIAL_INTERVAL_MS, validId } from './protocol.js';
 import { hudLatency, mountHud } from './ui/hud.js';
+import { mountConversation } from './ui/conversation.js';
 import { mountJoin } from './ui/join.js';
 
 const byId = (id) => document.getElementById(id);
@@ -29,6 +30,7 @@ let avatarGeneration = 0;
 let pendingJoin;
 let speakingTimer;
 let showingSpeech = false;
+let playbackEpoch = 0;
 let peerPhase = 'idle';
 const pendingAudio = new Map();
 const localPlayback = createLipSync({
@@ -38,6 +40,24 @@ const localPlayback = createLipSync({
 });
 const join = mountJoin(byId('join'), beginCall);
 const hud = mountHud(byId('hud'), net);
+const conversationPanel = byId('conversation');
+const conversation = mountConversation(conversationPanel, {
+  clarify(lineId) {
+    if (!call?.peer || !net.send({ t: 'clarify', lineId, pairId: call.peer.pairId })) return;
+    call.clarifying = true;
+    stopQueuedAudio();
+  },
+  confirm(revision) {
+    if (call?.peer) net.send({ t: 'confirm', revision, pairId: call.peer.pairId });
+  },
+});
+
+function stopQueuedAudio() {
+  playbackEpoch++;
+  queue.clear();
+  localPlayback.stop();
+  pendingAudio.clear();
+}
 
 function show(element, text) {
   element.textContent = text || '';
@@ -65,13 +85,17 @@ const queue = createPlaybackQueue({
     const session = call;
     const peer = session?.peer;
     if (!peer) return;
+    const epoch = playbackEpoch;
     showingSpeech = true;
+    let started = false;
     setPeerPhase('idle');
     try {
       await localPlayback.speak(audio, {
         ...say,
         onStart(timestamp) {
-          if (call !== session || session.peer !== peer) return;
+          if (call !== session || session.peer !== peer || epoch !== playbackEpoch) return;
+          started = true;
+          conversation.audio(say.lineId, 'playing');
           caption.lang = say.lang || session.options.listenLang;
           show(caption, say.text);
           show(callStatus, say.fallback ? 'Playing source text' : 'Playing translation');
@@ -82,6 +106,7 @@ const queue = createPlaybackQueue({
           });
         },
       });
+      if (started && epoch === playbackEpoch) conversation.audio(say.lineId, 'played');
     } finally {
       if (call === session && session.peer === peer) {
         showingSpeech = false;
@@ -90,7 +115,9 @@ const queue = createPlaybackQueue({
       }
     }
   },
-  onError(error) {
+  onDrop({ say }) { conversation.audio(say.lineId, 'skipped'); },
+  onError(error, { say }) {
+    conversation.audio(say.lineId, 'unavailable');
     console.warn('Speech playback failed', error.message);
     audioResume.hidden = error.name !== 'NotAllowedError';
     if (call?.peer) show(callStatus, 'Audio unavailable for this line');
@@ -103,6 +130,7 @@ const config = fetch('/api/config')
     return response.json();
   })
   .then((settings) => {
+    join.setIdentities(settings.identities || []);
     if (settings.avatarId && settings.presenterUrl) {
       presenter = createPresenter(avatar, settings);
       // Start loading the default avatar before the caller joins.
@@ -262,6 +290,7 @@ function joinRelay(session) {
         stage.classList.add('is-joined');
         byId('join').hidden = true;
         leave.hidden = false;
+        conversationPanel.hidden = false;
         show(callStatus, 'In room ' + session.options.room);
         showWaitingMic(session);
         renderAvatar();
@@ -288,6 +317,7 @@ async function beginCall(options) {
   unlockAudio();
   const session = { options, joined: false, reconnecting: false, peer: null };
   call = session;
+  conversation.clear();
   join.setBusy(true);
   join.setError('');
   hudLatency(null);
@@ -303,9 +333,9 @@ async function beginCall(options) {
 function clearPeer(session) {
   session.peer = null;
   stopCapture(session);
-  queue.clear();
-  localPlayback.stop();
-  pendingAudio.clear();
+  stopQueuedAudio();
+  session.clarifying = false;
+  conversation.clear({ keepAgreement: true });
   showingSpeech = false;
   setPeerPhase('idle');
   show(peerName, '');
@@ -327,6 +357,7 @@ function endCall(reason = '') {
   stage.classList.remove('is-joined');
   byId('join').hidden = false;
   leave.hidden = true;
+  conversationPanel.hidden = !conversation.hasAgreement();
   audioResume.hidden = true;
   show(micStatus, '');
   show(callStatus, 'Ready to join');
@@ -388,7 +419,8 @@ net.onMessage((message) => {
       if (message.pairId !== undefined && message.pairId === session.peer?.pairId) return;
       if (session.peer) clearPeer(session);
       session.peer = message;
-      show(peerName, message.name);
+      conversation.clear();
+      show(peerName, message.identityName && message.identityName !== 'Default avatar' ? message.name + ' · ' + message.identityName : message.name);
       show(callStatus, 'Connected');
       renderAvatar();
       void launchCapture(session, message);
@@ -401,7 +433,18 @@ net.onMessage((message) => {
   } else if (message.t === 'speaking' && call.peer) {
     setPeerPhase(message.on ? 'listening' : 'thinking');
     if (!showingSpeech) show(callStatus, message.on ? 'Other caller is speaking…' : 'Translating…');
-  } else if (message.t === 'say' && call.peer && validId(message.id)) {
+  } else if (call.peer?.pairId === message.pairId && call.peer) {
+    if (message.t === 'caption') conversation.caption(message);
+    if (message.t === 'lineAudio') conversation.audio(message.lineId, message.status);
+    if (message.t === 'meeting') conversation.updateMeeting(message);
+    if (message.t === 'clarification') {
+      call.clarifying = false;
+      stopQueuedAudio();
+      conversation.clarification(message);
+      show(caption, '');
+      show(callStatus, 'Clarifying a line');
+    }
+    if (message.t !== 'say' || call.clarifying || !validId(message.id)) return;
     if (pendingAudio.size >= 8) pendingAudio.delete(pendingAudio.keys().next().value);
     pendingAudio.set(message.id, message);
   }

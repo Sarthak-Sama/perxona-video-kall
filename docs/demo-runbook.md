@@ -32,6 +32,16 @@ Use the live Chrome run to make the call. For a pass, each of the five lines mus
 
 The relay sends whole MP3 clips. At 64 kbps, moving 32 kbps audio takes roughly half a second per second of audio, before metadata, framing, provider work, and playback setup. A longer sentence can miss the latency target on transfer time alone. An offline or live relay smoke result leaves the browser gate open.
 
+## Bilingual handoff
+
+Use two laptops and headphones. Set up both approved identity presets and leave the microphone on for both people. Caller A speaks and listens in English. Caller B speaks and listens in Japanese. Join the same room with the simulator off, then repeat with the listener capped at 64 kbps.
+
+Ask the callers to agree on a place and time and change one detail. The listener can open **Original** or tap **Clarify** on a recent translation. Both callers should see the flagged line. Each confirms the meeting card once the place and time match their understanding. A correction clears both confirmations. Check that both screens show the same confirmed plan and let one caller leave to see the final agreement remain on screen.
+
+For the failure rehearsal, use a fixture or controlled test relay that rejects synthesis on the middle of three lines. Verify that the middle translation stays readable, its audio status shows the failure, and the third line plays. Record each of the five scripted lines and one three-minute exchange at both speeds, including the largest recorded delay, any skipped lines, and visible mouth sync.
+
+In one Chrome avatar-lab experiment with a long Japanese line and modeled 64 kbps transfer, the first decoded sound arrived after 7.81 seconds for the whole MP3 and 1.20 seconds for gradual MP3 playback. Both clips finished without a reported buffer underrun. The avatar still responded to the audio envelope near the end. Keep the standard delivery path until streamed character timing and visible sync are verified on the live call.
+
 ## Troubleshooting
 
 | Symptom | What to check |

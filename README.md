@@ -19,6 +19,8 @@ Fill in `.env` with your provider credentials and Studio IDs.
 | ElevenLabs | `ELEVENLABS_API_KEY` for realtime transcription and speech synthesis. Set `ELEVEN_VOICE_ID` after cloning your voice. |
 | Perxona | Set the distinct `PERXONA_CONNECT_PUBLISHABLE_KEY` and `PERXONA_CONNECT_SECRET_KEY` values and copy `PERXONA_AVATAR_ID` and `PERXONA_SCENE_ID` from Studio. Set `PERXONA_VOICE_ID` if your Perxona configuration calls for one. |
 
+For the two-person rehearsal, set `CALL_IDENTITIES` with the two approved voice and avatar pairs shown in `.env.example`. Each caller picks a preset at join. The relay resolves that preset to its ElevenLabs voice ID. The first preset defaults to English and the second to Japanese. Each caller can adjust their languages before joining.
+
 The relay’s Perxona setup follows the Connect Kit Express sample’s key and presenter configuration pattern. `/api/config` provides the presenter URL and public IDs, and `/api/connect-key` provides the publishable key. Keep the secret key and your API keys in `.env`.
 
 Record 60–90 seconds of your own clear English speech in a quiet room and save it as `voice.m4a` in the repository root. With `ELEVENLABS_API_KEY` set, run the voice clone script, then copy the printed `ELEVEN_VOICE_ID` assignment into `.env`. Complete voice verification in ElevenLabs if prompted.
