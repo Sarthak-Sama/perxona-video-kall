@@ -114,7 +114,10 @@ button:not(:disabled), select:not(:disabled), input[type="checkbox"]:not(:disabl
   position: absolute;
   inset: 0;
   overflow: hidden;
+  visibility: hidden;
 }
+
+.call-stage.has-avatar .avatar-surface { visibility: visible; }
 
 .avatar-surface canvas, .avatar-surface video, .avatar-surface iframe {
   display: block;
@@ -408,7 +411,7 @@ button:not(:disabled), select:not(:disabled), input[type="checkbox"]:not(:disabl
 }
 
 .hud-latency strong { color: #edf1f4; font-size: 20px; }
-.hud-latency-steps { grid-template-columns: 1fr 1fr 1fr 1.25fr; }
+.hud-latency-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .hud-simulator label { font-size: 13px; font-weight: 650; }
 .hud-simulator select { width: auto; min-width: 104px; min-height: 34px; font-size: 12px; }
 .hud-simulator select:disabled { opacity: 0.65; }

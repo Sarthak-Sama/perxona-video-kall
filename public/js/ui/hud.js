@@ -2,22 +2,27 @@ import { SIM_RATES } from '../protocol.js';
 
 const VIDEO_KBPS = 2000;
 const WINDOW_SECONDS = 60;
+const CLOCK_TOLERANCE_MS = 25;
 const integer = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const decimal = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const segments = [
   { key: 'stt', label: 'STT', start: 'tEnd', end: 'tCommit', hint: 'End of speech to transcript commit' },
+  { key: 'uplink', label: 'Uplink', start: 'tCommit', end: 'tRecv', crossClock: true, hint: 'Transcript commit to relay receipt' },
   { key: 'llm', label: 'LLM', start: 'tRecv', end: 'tLlm', hint: 'Relay receipt to translation ready' },
   { key: 'tts', label: 'TTS', start: 'tLlm', end: 'tTts', hint: 'Translation ready to synthesized speech ready' },
-  { key: 'play', label: 'To playback', start: 'tTts', end: 'playStart', hint: 'Synthesized speech ready to playback start' },
+  { key: 'queue', label: 'Relay queue', start: 'tTts', end: 'tSend', hint: 'Synthesized speech ready to downlink enqueue' },
+  { key: 'downlink', label: 'Downlink', start: 'tSend', end: 'tReceived', crossClock: true, hint: 'Downlink enqueue to complete audio received' },
+  { key: 'play', label: 'Audio start', start: 'tReceived', end: 'playStart', hint: 'Complete audio received to playback start' },
 ];
 let updateLatency;
 
-function duration(latency, start, end) {
+function duration(latency, start, end, crossClock = false) {
   const from = latency?.[start];
   const to = latency?.[end];
-  return Number.isFinite(from) && Number.isFinite(to) && to >= from
-    ? `${integer.format(to - from)} ms`
-    : '—';
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return '—';
+  const delta = to - from;
+  const minimum = crossClock ? -CLOCK_TOLERANCE_MS : 0;
+  return delta >= minimum ? `${integer.format(Math.max(0, delta))} ms` : '—';
 }
 
 function drawTraffic(canvas, context, samples) {
@@ -68,7 +73,7 @@ export function mountHud(el, net) {
       <section class="hud-section hud-comparison" aria-labelledby="hud-bandwidth">
         <h3 id="hud-bandwidth">Received bandwidth</h3>
         <p class="hud-saving"><strong data-slot="saved">—</strong> <span>saved</span></p>
-        <div class="hud-bar-label"><span>This call</span><strong data-slot="in">—</strong></div>
+        <div class="hud-bar-label"><span>This call (average)</span><strong data-slot="in">—</strong></div>
         <div class="hud-bar" aria-hidden="true"><span data-slot="bar"></span></div>
         <div class="hud-bar-label"><span>720p WebRTC</span><strong>2,000 kbps</strong></div>
         <div class="hud-bar hud-bar-baseline" aria-hidden="true"><span></span></div>
@@ -118,14 +123,14 @@ export function mountHud(el, net) {
   const canvas = el.querySelector('canvas');
   const context = canvas.getContext('2d');
   const simulator = el.querySelector('select');
-  let simulatorRate = '0';
+  let simulatorRate = 0;
   let samples = [];
 
   const showLatency = (latency) => {
-    const total = duration(latency, 'tEnd', 'playStart');
+    const total = duration(latency, 'tEnd', 'playStart', true);
     slots.latency.textContent = latency?.estimated && total !== '—' ? `≈${total}` : total;
-    for (const { key, start, end } of segments) {
-      slots[key].textContent = duration(latency, start, end);
+    for (const { key, start, end, crossClock } of segments) {
+      slots[key].textContent = duration(latency, start, end, crossClock);
     }
   };
   updateLatency = showLatency;
@@ -133,10 +138,12 @@ export function mountHud(el, net) {
   function renderStats(stats) {
     const inKbps = stats ? `${decimal.format(stats.inKbps)} kbps` : '—';
     const outKbps = stats ? `${decimal.format(stats.outKbps)} kbps` : '—';
-    slots.in.textContent = slots['live-in'].textContent = inKbps;
+    const averageKbps = stats?.elapsedSeconds > 0 ? stats.inBytes * 8 / (1000 * stats.elapsedSeconds) : 0;
+    slots.in.textContent = stats ? `${decimal.format(averageKbps)} kbps` : '—';
+    slots['live-in'].textContent = inKbps;
     slots.out.textContent = outKbps;
-    slots.saved.textContent = stats ? `${decimal.format((1 - stats.inKbps / VIDEO_KBPS) * 100)}%` : '—';
-    slots.bar.style.width = stats ? `${Math.min(100, stats.inKbps / VIDEO_KBPS * 100)}%` : '0%';
+    slots.saved.textContent = stats ? `${decimal.format((1 - averageKbps / VIDEO_KBPS) * 100)}%` : '—';
+    slots.bar.style.width = stats ? `${Math.min(100, averageKbps / VIDEO_KBPS * 100)}%` : '0%';
     slots.cumulative.textContent = stats
       ? `${decimal.format(stats.inBytes / 1000)} KB / ${decimal.format(VIDEO_KBPS * stats.elapsedSeconds / 8)} KB`
       : '—';
@@ -158,8 +165,12 @@ export function mountHud(el, net) {
 
   simulator.addEventListener('change', () => {
     const kbps = Number(simulator.value);
-    if (SIM_RATES.includes(kbps) && net.send({ t: 'sim', kbps })) simulatorRate = simulator.value;
-    else simulator.value = simulatorRate;
+    if (!SIM_RATES.includes(kbps)) {
+      simulator.value = String(simulatorRate);
+      return;
+    }
+    simulatorRate = kbps;
+    net.send({ t: 'sim', kbps });
   });
 
   const unsubscribeStats = net.onStats(renderStats);
@@ -168,8 +179,8 @@ export function mountHud(el, net) {
     simulator.disabled = !connected;
     slots.connection.textContent = connected ? 'Connected' : state === 'connecting' ? 'Connecting' : 'Offline';
     slots.connection.parentElement.classList.toggle('is-connected', connected);
+    if (connected && simulatorRate) net.send({ t: 'sim', kbps: simulatorRate });
     if (state === 'connecting' || state === 'closed') {
-      simulator.value = simulatorRate = '0';
       renderStats(null);
       showLatency(null);
     }
@@ -179,6 +190,11 @@ export function mountHud(el, net) {
 
   return {
     resetLatency: () => showLatency(null),
+    resetSimulator() {
+      simulatorRate = 0;
+      simulator.value = '0';
+      net.send({ t: 'sim', kbps: 0 });
+    },
     dispose() {
       unsubscribeStats?.();
       unsubscribeState?.();

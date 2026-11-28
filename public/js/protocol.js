@@ -10,6 +10,8 @@ export const PARTIAL_INTERVAL_MS = 500;
 export const FRAME_OVERHEAD_BYTES = 6;
 export const AUDIO_HEADER_BYTES = 4;
 
+// Echo the relay's peer.pairId on partial and utt to scope speech to that pairing.
+
 export function parseMessage(raw) {
   try {
     const value = JSON.parse(raw);

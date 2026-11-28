@@ -25,7 +25,7 @@ export function createSynthesizer(env = process.env) {
   const defaultModel = env.ELEVEN_MODEL || 'eleven_flash_v2_5';
   const forceLanguage = env.ELEVEN_FORCE_LANGUAGE !== 'false';
 
-  return async function synthesize({ text, lang, model = defaultModel, languageCode, signal }) {
+  return async function synthesize({ text, lang, model = defaultModel, languageCode, signal, timeoutMs = 3000 }) {
     const voiceId = env.ELEVEN_VOICE_ID;
     if (!voiceId) throw new Error('ELEVEN_VOICE_ID is missing.');
     const language = languageCode === undefined ? (forceLanguage ? lang : null) : languageCode;
@@ -33,6 +33,7 @@ export function createSynthesizer(env = process.env) {
     const payload = await elevenPost(path, {
       key: env.ELEVENLABS_API_KEY,
       signal,
+      timeoutMs,
       body: { text, model_id: model, ...(language && { language_code: language }) },
     });
     if (typeof payload.audio_base64 !== 'string') throw new Error('ElevenLabs response has no audio.');

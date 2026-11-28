@@ -12,13 +12,12 @@ const clients = [];
 async function open(url) {
   const socket = new WebSocket(url);
   const entries = [];
+  let pairId;
   socket.binaryType = 'arraybuffer';
   function record(data, binary) {
-    entries.push({
-      data: binary ? decodeAudioFrame(data) : JSON.parse(data.toString()),
-      at: performance.now(),
-      bytes: wireBytes(data),
-    });
+    const message = binary ? decodeAudioFrame(data) : JSON.parse(data.toString());
+    if (message?.t === 'peer') pairId = message.state === 'joined' ? message.pairId : undefined;
+    entries.push({ data: message, at: performance.now(), bytes: wireBytes(data) });
   }
   socket.on('message', record);
   socket.on('error', () => {});
@@ -27,6 +26,7 @@ async function open(url) {
 
   return {
     socket, entries,
+    get pairId() { return pairId; },
     send(message) { socket.send(JSON.stringify(message)); },
     async next(match, after = 0) {
       const until = Date.now() + 15000;
@@ -51,9 +51,9 @@ function join(client, name, capture = false) {
   return client.next(type('joined'));
 }
 
-function utterance(client, id, text) {
+function utterance(client, id, text, pairId = client.pairId) {
   const now = Date.now();
-  client.send({ t: 'utt', id, text, tEnd: now - 40, tCommit: now, estimated: true });
+  client.send({ t: 'utt', id, pairId, text, tEnd: now - 40, tCommit: now, estimated: true });
 }
 
 function printTiming(say) {
@@ -112,7 +112,7 @@ async function testFixture({ a, b, url, capability, httpUrl }) {
   assert.equal((await third.next(type('error'))).data.code, 'room_full');
   third.socket.close();
 
-  a.send({ t: 'partial', text: 'This text stays on the caller.' });
+  a.send({ t: 'partial', pairId: a.pairId, text: 'This text stays on the caller.' });
   assert.deepEqual((await b.next(speaking(true))).data, { t: 'speaking', on: true });
   utterance(a, 1, 'First sentence.');
   utterance(a, 2, 'Second sentence.');
@@ -168,16 +168,21 @@ async function testFixture({ a, b, url, capability, httpUrl }) {
   await b.next(audio(7), beforeBacklog);
   assert(!b.entries.some(({ data }) => speech(8)(data) || audio(8)(data)));
 
+  const originalPairId = a.pairId;
   utterance(a, 9, 'Waiting for a replacement peer.');
   b.socket.close();
   await a.next(peer('left'));
   const replacement = await open(url);
   await join(replacement, 'Replacement listener');
   await replacement.next(peer('joined'));
-  utterance(a, 10, 'A fresh peer only hears new speech.');
-  await replacement.next(audio(10));
+  await a.next((message) => peer('joined')(message) && message.pairId !== originalPairId);
+  assert.equal(a.pairId, replacement.pairId);
+  utterance(a, 10, 'Late transcript for prior peer.', originalPairId);
+  utterance(a, 11, 'A fresh peer only hears new speech.');
+  await replacement.next(audio(11));
   await delay(350);
   assert(!replacement.entries.some(({ data }) => speech(9)(data) || audio(9)(data)));
+  assert(!replacement.entries.some(({ data }) => speech(10)(data) || audio(10)(data)));
   a.socket.close();
   await replacement.next(peer('left'));
   assert.equal((await fetch(tokenUrl, { headers: auth })).status, 401);

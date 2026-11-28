@@ -39,6 +39,7 @@ export function createNet() {
   }
 
   function receive(event) {
+    if (event.currentTarget !== socket || socket.readyState !== WebSocket.OPEN) return;
     if (typeof event.data !== 'string') {
       const bytes = wireBytes(event.data.byteLength);
       inbound += bytes;
@@ -80,6 +81,8 @@ export function createNet() {
     if (socket && socket.readyState < WebSocket.CLOSING) {
       return Promise.reject(new Error('The relay is already connecting or connected.'));
     }
+    clearInterval(pingTimer);
+    clearInterval(statsTimer);
     const url = new URL(WS_PATH, location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const connection = new WebSocket(url);
@@ -109,11 +112,11 @@ export function createNet() {
       }, { once: true });
       connection.addEventListener('close', () => {
         clearTimeout(timeout);
+        connection.removeEventListener('message', receive);
         reject(new Error('Could not connect to the relay.'));
         if (socket !== connection) return;
         clearInterval(pingTimer);
         clearInterval(statsTimer);
-        connection.removeEventListener('message', receive);
         socket = undefined;
         states.forEach((fn) => fn('closed'));
       }, { once: true });

@@ -104,7 +104,7 @@ export function createRelay({
   }
 
   function describePeer(client, state) {
-    return { t: 'peer', state, name: client.name, avatarId: client.avatarId };
+    return { t: 'peer', state, name: client.name, avatarId: client.avatarId, pairId: client.call?.id };
   }
 
   function join(client, message) {
@@ -136,8 +136,8 @@ export function createRelay({
     if (client.speaking === on) return;
     client.speaking = on;
     if (client.peer) {
-      const call = client.call;
-      send(client.peer, { t: 'speaking', on }, () => !call.signal.aborted);
+      const { signal } = client.call.lifetime;
+      send(client.peer, { t: 'speaking', on }, () => !signal.aborted);
     }
   }
 
@@ -146,9 +146,9 @@ export function createRelay({
     setSpeaking(client, false);
   }
 
-  function partial(client) {
+  function partial(client, message) {
     const now = Date.now();
-    if (!client.peer || now - client.lastPartial < PARTIAL_INTERVAL_MS) return;
+    if (!client.call || message.pairId !== client.call.id || now - client.lastPartial < PARTIAL_INTERVAL_MS) return;
     client.lastPartial = now;
     setSpeaking(client, true);
     clearTimeout(client.partialTimer);
@@ -209,6 +209,7 @@ export function createRelay({
   }
 
   function utterance(client, message) {
+    if (!client.call || message.pairId !== client.call.id) return;
     const tRecv = Date.now();
     stopSpeaking(client);
     const { id, tEnd, tCommit, estimated } = message;
@@ -217,17 +218,13 @@ export function createRelay({
       sendError(client, 'invalid_utterance', 'Send a new utterance ID, text and speech end time.');
       return;
     }
-    if (!client.peer) {
-      sendError(client, 'no_peer', 'Wait for the listener to join.', { id });
-      return;
-    }
     if (client.utterances.length >= MAX_UTTERANCES_PER_SPEAKER || jobs.length >= MAX_WAITING_JOBS) {
       sendError(client, 'relay_busy', 'The relay is still processing speech. Try again in a moment.', { id });
       return;
     }
     client.lastId = id;
     const lat = { tEnd, ...(Number.isFinite(tCommit) && { tCommit }), tRecv, ...(estimated === true && { estimated }) };
-    const job = { client, peer: client.peer, id, text, lat, signal: client.call.signal };
+    const job = { client, peer: client.peer, id, text, lat, signal: client.call.lifetime.signal };
     client.utterances.push(job);
     jobs.push(job);
     runWaitingJobs();
@@ -249,7 +246,7 @@ export function createRelay({
         else sendError(client, 'invalid_sim', 'Choose a supported link speed.');
         break;
       case 'partial':
-        partial(client);
+        partial(client, message);
         break;
       case 'utt':
         utterance(client, message);
@@ -270,11 +267,12 @@ export function createRelay({
       client.link.close();
       scribe.close(client.scribeSession);
       clearTimeout(client.partialTimer);
+      const departed = describePeer(client, 'left');
       const peer = rooms.leave(client);
       if (!peer) return;
       stopSpeaking(peer);
       peer.link.discardStale();
-      send(peer, describePeer(client, 'left'));
+      send(peer, departed);
       for (let i = jobs.length - 1; i >= 0; i--) {
         if (jobs[i].signal.aborted) jobs.splice(i, 1);
       }

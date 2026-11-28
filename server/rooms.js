@@ -1,5 +1,6 @@
 export function createRooms() {
   const rooms = new Map();
+  let nextPairId = 1;
 
   return {
     join(client, room) {
@@ -11,7 +12,7 @@ export function createRooms() {
       client.room = room;
 
       if (peer) {
-        const call = new AbortController();
+        const call = { id: nextPairId++, lifetime: new AbortController() };
         client.call = peer.call = call;
         client.peer = peer;
         peer.peer = client;
@@ -26,7 +27,7 @@ export function createRooms() {
       if (members.size === 0) rooms.delete(client.room);
 
       const peer = client.peer;
-      client.call?.abort();
+      client.call?.lifetime.abort();
       client.room = client.peer = client.call = null;
       client.utterances = [];
       if (peer) {

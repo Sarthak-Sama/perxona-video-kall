@@ -3,10 +3,10 @@ import { Agent, request } from 'node:https';
 const agent = new Agent({ keepAlive: true, maxSockets: 8 });
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
-export function elevenPost(path, { key, body, signal }) {
+export function elevenPost(path, { key, body, signal, timeoutMs = 5000 }) {
   if (!key) return Promise.reject(new Error('ELEVENLABS_API_KEY is missing.'));
   const json = body ? JSON.stringify(body) : null;
-  const deadline = AbortSignal.timeout(5000);
+  const deadline = AbortSignal.timeout(timeoutMs);
 
   return new Promise((resolve, reject) => {
     const req = request(new URL(path, 'https://api.elevenlabs.io'), {

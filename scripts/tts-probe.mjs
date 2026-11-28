@@ -26,7 +26,7 @@ async function run() {
       const start = performance.now();
       try {
         const { mp3Buffer, align, durMs, alignment, normalizedAlignment } =
-          await synthesize({ text, lang: 'ja', model, languageCode });
+          await synthesize({ text, lang: 'ja', model, languageCode, timeoutMs: 10_000 });
         const latencyMs = Math.round(performance.now() - start);
         const bytes = mp3Buffer.byteLength;
         const metadata = {
