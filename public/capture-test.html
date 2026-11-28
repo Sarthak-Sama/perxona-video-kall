@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Microphone capture test</title>
+  <style>
+    :root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; }
+    body { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; }
+    h1 { line-height: 1.15; }
+    h2 { margin-bottom: 0.25rem; font-size: 1.1rem; }
+    form { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
+    label { display: grid; gap: 0.25rem; }
+    select, button { min-height: 2.75rem; padding: 0.25rem 0.75rem; font: inherit; }
+    :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+    #partial, #commits { overflow-wrap: anywhere; }
+    #commits li { margin-bottom: 0.5rem; }
+    #commits small { display: block; }
+  </style>
+  <script type="module" src="./js/capture/capture-test.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Microphone capture test</h1>
+    <p>Start the microphone and speak a few sentences. Partial and committed transcripts also appear in the browser console.</p>
+    <form id="capture">
+      <label>Engine
+        <select id="engine">
+          <option value="scribe">ElevenLabs Scribe</option>
+          <option value="webspeech">Web Speech</option>
+        </select>
+      </label>
+      <label>I speak
+        <select id="language">
+          <option value="en">English</option>
+          <option value="ja">Japanese</option>
+        </select>
+      </label>
+      <button id="start" type="submit">Start microphone</button>
+      <button id="stop" type="button" disabled>Stop</button>
+    </form>
+    <p id="status" role="status">Microphone stopped.</p>
+    <h2>Partial transcript</h2>
+    <div id="partial" aria-live="off">—</div>
+    <h2>Committed transcripts</h2>
+    <ol id="commits" aria-live="polite"></ol>
+  </main>
+</body>
+</html>
