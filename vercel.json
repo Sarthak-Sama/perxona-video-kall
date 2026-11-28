@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "outputDirectory": "public",
+  "functions": {
+    "api/relay.js": { "maxDuration": 300 }
+  },
+  "rewrites": [
+    { "source": "/ws", "destination": "/api/relay" },
+    { "source": "/api/config", "destination": "/api/relay?relayRoute=/api/config" },
+    { "source": "/api/connect-key", "destination": "/api/relay?relayRoute=/api/connect-key" },
+    { "source": "/api/scribe-token", "destination": "/api/relay?relayRoute=/api/scribe-token" },
+    { "source": "/api/relay-health", "destination": "/api/relay?relayRoute=/api/relay-health" }
+  ]
+}

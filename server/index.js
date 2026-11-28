@@ -8,10 +8,11 @@ import {
 } from '../shared/protocol.js';
 import { createRooms } from './rooms.js';
 import { createDownlink } from './throttle.js';
-import { createScribeSessions, createTokenMinter } from './tokens.js';
+import { createScribeSessions, createSharedScribeSessions, createTokenMinter } from './tokens.js';
 import { createTranslator } from './translate.js';
 import { createSynthesizer } from './tts.js';
 import { readIdentities } from './identities.js';
+import { createRedisBridge } from './redis-bridge.js';
 import { createMeeting, createMeetingExtractor } from './meeting.js';
 
 const DEFAULT_PRESENTER_URL = 'https://cdn.perxona.ai/asia/prod/connect/latest/widget/entry/presenter.js';
@@ -21,15 +22,20 @@ const MAX_UTTERANCES_PER_SPEAKER = 4;
 const PARTIAL_EXPIRY_MS = 1800;
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
-function allowedRequest(req, appOrigin) {
+const HOSTED_ROUTE = '/api/relay';
+const RELAY_HTTP_ROUTES = new Set(['/api/config', '/api/connect-key', '/api/scribe-token', '/api/relay-health']);
+
+function allowedRequest(req, env) {
   const host = req.headers.host;
   if (!host) return false;
   try {
     const origin = req.headers.origin;
-    const expected = appOrigin
-      ? new URL(appOrigin)
-      : new URL(`${req.socket.encrypted ? 'https' : 'http'}://${host}`);
-    return (appOrigin ? expected.host === host : LOOPBACK.has(expected.hostname)) &&
+    const explicit = env.APP_ORIGIN ? new URL(env.APP_ORIGIN) : null;
+    const knownVercelHost = env.VERCEL === '1' &&
+      [env.VERCEL_URL, env.VERCEL_PROJECT_PRODUCTION_URL, env.VERCEL_BRANCH_URL].includes(host);
+    const expected = explicit?.host === host ? explicit
+      : new URL(`${knownVercelHost || req.socket.encrypted ? 'https' : 'http'}://${host}`);
+    return (explicit?.host === host || knownVercelHost || (!explicit && LOOPBACK.has(expected.hostname))) &&
       (!origin || origin === expected.origin) && req.headers['sec-fetch-site'] !== 'cross-site';
   } catch {
     return false;
@@ -56,7 +62,11 @@ export function createRelay({
   const server = createServer(app);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8192, perMessageDeflate: false });
   const rooms = createRooms();
-  const scribe = createScribeSessions(mintToken, logger);
+  const bridge = env.REDIS_URL ? createRedisBridge(env.REDIS_URL, logger) : null;
+  const sharedRequired = env.VERCEL === '1';
+  const scribe = bridge
+    ? createSharedScribeSessions(() => bridge.store(), mintToken, logger)
+    : createScribeSessions(mintToken, logger);
   const jobs = [];
   let activeJobs = 0;
 
@@ -74,8 +84,24 @@ export function createRelay({
 
   app.disable('x-powered-by');
   app.use((req, res, next) => {
-    if (allowedRequest(req, env.APP_ORIGIN)) next();
+    if (allowedRequest(req, env)) next();
     else res.status(403).json({ error: 'Use the relay’s own origin.' });
+  });
+  app.use((req, _res, next) => {
+    const url = new URL(req.url, 'http://localhost');
+    const route = url.searchParams.get('relayRoute');
+    if (url.pathname === HOSTED_ROUTE && RELAY_HTTP_ROUTES.has(route)) req.url = route;
+    next();
+  });
+  app.get('/api/relay-health', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (sharedRequired && !bridge) return res.status(503).json({ error: 'This deployment needs REDIS_URL for call rooms.' });
+    try {
+      if (bridge) await (await bridge.store()).ping();
+      return res.json({ ready: true });
+    } catch {
+      return res.status(503).json({ error: 'The call relay cannot reach shared Redis.' });
+    }
   });
   app.get('/api/config', (_req, res) => res.json(config));
   // The Perxona Express sample hands the browser only its publishable Connect key.
@@ -93,8 +119,13 @@ export function createRelay({
   app.use(express.static(fileURLToPath(new URL('../public/', import.meta.url))));
 
   server.on('upgrade', (req, socket, head) => {
-    if (req.url !== WS_PATH || !allowedRequest(req, env.APP_ORIGIN)) {
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    if ((pathname !== WS_PATH && pathname !== HOSTED_ROUTE) || !allowedRequest(req, env)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if (sharedRequired && !bridge) {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
@@ -112,8 +143,8 @@ export function createRelay({
     return { t: 'peer', state, name: client.name, identityName: client.identity?.name, avatarId: client.avatarId, pairId: client.call?.id };
   }
 
-  function join(client, message) {
-    if (client.room) {
+  async function join(client, message) {
+    if (client.room || client.joining) {
       sendError(client, 'already_joined', 'This connection already joined a room.');
       return;
     }
@@ -129,12 +160,24 @@ export function createRelay({
       sendError(client, 'invalid_identity', 'Choose a voice and avatar preset.');
       return;
     }
-    if (!rooms.join(client, room)) {
-      sendError(client, 'room_full', 'This room already has two callers.');
+    client.joining = true;
+    let scribeSession;
+    try {
+      if (message.capture !== false) scribeSession = await scribe.open(client);
+    } catch {
+      sendError(client, 'relay_unavailable', 'The relay could not start the microphone session.');
+      return;
+    } finally {
+      client.joining = false;
+    }
+    if (!client.closed && rooms.join(client, room)) {
+      client.scribeSession = scribeSession;
+    } else {
+      void closeScribe(scribeSession);
+      if (!client.closed) sendError(client, 'room_full', 'This room already has two callers.');
       return;
     }
     Object.assign(client, { name, lang, listenLang, identity, avatarId: identity?.avatarId || config.avatarId });
-    if (message.capture !== false) client.scribeSession = scribe.open(client);
     send(client, { t: 'joined', scribeSession: client.scribeSession });
     if (client.peer) {
       const call = client.call;
@@ -319,7 +362,7 @@ export function createRelay({
         }
         break;
       case 'join':
-        join(client, message);
+        void join(client, message);
         break;
       case 'sim':
         if (SIM_RATES.includes(message.kbps)) client.link.setRate(message.kbps);
@@ -342,7 +385,11 @@ export function createRelay({
     }
   }
 
-  wss.on('connection', (socket, req) => {
+  async function closeScribe(capability) {
+    try { await scribe.close(capability); } catch { logger.warn('Could not revoke Scribe session.'); }
+  }
+
+  function attachSession(socket, req) {
     const client = {
       origin: req.headers.origin, link: createDownlink(socket), lastId: 0, lastPartial: -Infinity,
       utterances: [], speaking: false,
@@ -351,7 +398,8 @@ export function createRelay({
     socket.on('message', (raw, binary) => receive(client, raw, binary));
     socket.once('close', () => {
       client.link.close();
-      scribe.close(client.scribeSession);
+      client.closed = true;
+      void closeScribe(client.scribeSession);
       clearTimeout(client.partialTimer);
       const departed = describePeer(client, 'left');
       const peer = rooms.leave(client);
@@ -363,13 +411,17 @@ export function createRelay({
         if (jobs[i].signal.aborted) jobs.splice(i, 1);
       }
     });
-  });
+  }
+
+  bridge?.attach(attachSession);
+  wss.on('connection', bridge ? bridge.accept : attachSession);
 
   async function close() {
     for (const socket of wss.clients) socket.terminate();
     await Promise.all([
       new Promise((resolve) => wss.close(resolve)),
       new Promise((resolve) => server.close(resolve)),
+      bridge?.close(),
     ]);
   }
 

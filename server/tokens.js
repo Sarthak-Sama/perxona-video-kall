@@ -63,3 +63,45 @@ export function createScribeSessions(mintToken, logger) {
     },
   };
 }
+
+export function createSharedScribeSessions(store, mintToken, logger) {
+  const name = (capability) => 'perxona:scribe:v1:' + capability;
+  return {
+    async open(client) {
+      const capability = randomBytes(24).toString('base64url');
+      const redis = await store();
+      await redis.set(name(capability), client.origin || '', 'EX', 900);
+      return capability;
+    },
+    async close(capability) {
+      if (!capability) return;
+      const redis = await store();
+      await redis.del(name(capability), name(capability) + ':mint');
+    },
+    async respond(req, res) {
+      res.set('Cache-Control', 'no-store');
+      const capability = /^Bearer ([A-Za-z0-9_-]{32})$/i.exec(req.get('authorization') ?? '')?.[1];
+      const invalid = () => res.status(401).json({ error: 'Join the relay with microphone capture enabled first.' });
+      if (!capability) return invalid();
+      try {
+        const redis = await store();
+        const key = name(capability);
+        const origin = await redis.get(key);
+        if (origin === null || (req.get('origin') && req.get('origin') !== origin)) return invalid();
+        if (!await redis.set(key + ':mint', '1', 'PX', 8000, 'NX')) {
+          return res.set('Retry-After', '1').status(429).json({ error: 'Please retry the Scribe token request in a moment.' });
+        }
+        try {
+          const token = await mintToken(AbortSignal.timeout(5000));
+          if (await redis.get(key) === null) return invalid();
+          return res.json({ token });
+        } finally {
+          await redis.pexpire(key + ':mint', 1000);
+        }
+      } catch (error) {
+        logger.warn('Shared Scribe token request failed:', error.status ?? error.code ?? error.name);
+        if (!res.headersSent) return res.status(502).json({ error: 'Scribe could not issue a token. Check the relay configuration.' });
+      }
+    },
+  };
+}

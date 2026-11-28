@@ -96,13 +96,31 @@ export function createNet() {
     states.forEach((fn) => fn('connecting'));
     return new Promise((resolve, reject) => {
       const ping = () => send({ t: 'ping', ts: Date.now() });
+      let opened = false;
+      let diagnosing = false;
+      async function connectionError(fallback) {
+        try {
+          const response = await fetch('/api/relay-health', { signal: AbortSignal.timeout(2000) });
+          if (response.status === 503) {
+            const { error } = await response.json();
+            if (typeof error === 'string' && error) return new Error(error);
+          }
+        } catch {}
+        return new Error(fallback);
+      }
+      function fail(fallback) {
+        if (opened || diagnosing) return;
+        diagnosing = true;
+        void connectionError(fallback).then(reject);
+      }
       const timeout = setTimeout(() => {
-        reject(new Error('The relay connection timed out.'));
+        fail('The relay connection timed out.');
         connection.close();
       }, 5000);
       connection.addEventListener('open', () => {
         clearTimeout(timeout);
         if (socket !== connection) return;
+        opened = true;
         started = sampledAt = performance.now();
         ping();
         pingTimer = setInterval(ping, 3000);
@@ -113,7 +131,7 @@ export function createNet() {
       connection.addEventListener('close', () => {
         clearTimeout(timeout);
         connection.removeEventListener('message', receive);
-        reject(new Error('Could not connect to the relay.'));
+        fail('Could not connect to the relay.');
         if (socket !== connection) return;
         clearInterval(pingTimer);
         clearInterval(statsTimer);

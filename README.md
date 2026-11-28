@@ -34,7 +34,13 @@ Open [the call page](http://127.0.0.1:8083/) in two Chrome windows. The [demo ru
 
 The relay binds to `127.0.0.1:8083` by default. For a private HTTPS host you control, set `APP_ORIGIN` to its exact origin, such as `https://call.example.com`, and configure the reverse proxy to preserve the public `Host` header and forward WebSocket upgrades for `/ws`. Keep access to the demo private.
 
-Vercel Functions support WebSockets. A Vercel deployment of this relay needs shared room and Scribe-session state because each caller and token request can arrive at a different function instance. [Vercel WebSocket state guidance](https://vercel.com/docs/functions/websockets#manage-persistent-state)
+### Deploy on Vercel
+
+The Vercel configuration serves `public/` and routes `/ws` and the relay API to `api/relay.js`. Vercel serves each caller's WebSocket on a function instance. The relay coordinates rooms and microphone sessions across instances using Redis. [Vercel WebSocket state guidance](https://vercel.com/docs/functions/websockets#manage-persistent-state)
+
+Connect a Redis instance with TCP and Pub/Sub access. Add its `rediss://` connection string as `REDIS_URL` in Vercel's Production environment variables, along with the provider settings in `.env.example`. Add `APP_ORIGIN` if you use a custom domain, set the Perxona publishable key's domain allowlist to include the hosted origin, and redeploy after changing environment variables. The Vercel-provided domains are recognized automatically when Vercel exposes its system environment variables.
+
+Visit `/api/relay-health` on the deployment before joining a call. It returns `{"ready":true}` when the shared relay is reachable.
 
 ## Checks
 
