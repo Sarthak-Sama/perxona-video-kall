@@ -15,7 +15,7 @@ Fill in `.env` with your provider credentials and Studio IDs.
 
 | Service | Settings |
 | --- | --- |
-| OpenAI | `OPENAI_API_KEY` with access to the model in `OPENAI_MODEL`, which defaults to `gpt-6-luna`. |
+| AIAND | `AIAND_API_KEY` with access to DeepSeek V4.1 Flash (`deepseek-ai/deepseek-v4.1-flash-1017`). `AIAND_MODEL` defaults to this model. |
 | ElevenLabs | `ELEVENLABS_API_KEY` for realtime transcription and speech synthesis. Set `ELEVEN_VOICE_ID` after cloning your voice. |
 | Perxona | Set the distinct `PERXONA_CONNECT_PUBLISHABLE_KEY` and `PERXONA_CONNECT_SECRET_KEY` values and copy `PERXONA_AVATAR_ID` and `PERXONA_SCENE_ID` from Studio. Set `PERXONA_VOICE_ID` if your Perxona configuration calls for one. |
 
@@ -31,6 +31,8 @@ npm start
 Open [the call page](http://127.0.0.1:8083/) in two Chrome windows. The [demo runbook](docs/demo-runbook.md) covers the rehearsal, bandwidth test, and troubleshooting.
 
 The relay binds to `127.0.0.1:8083` by default. For a private HTTPS host you control, set `APP_ORIGIN` to its exact origin, such as `https://call.example.com`, and configure the reverse proxy to preserve the public `Host` header and forward WebSocket upgrades for `/ws`. Keep access to the demo private.
+
+Vercel Functions support WebSockets. A Vercel deployment of this relay needs shared room and Scribe-session state because each caller and token request can arrive at a different function instance. [Vercel WebSocket state guidance](https://vercel.com/docs/functions/websockets#manage-persistent-state)
 
 ## Checks
 
