@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Avatar lip-sync lab</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; color: #eeeaf6; background: #15131b; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(72rem, 100%); margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+    h1, h2 { margin: 0 0 .6rem; }
+    h2 { font-size: 1.05rem; }
+    p { margin: 0 0 .8rem; line-height: 1.55; }
+    a { color: #d1b7ff; }
+    .muted { color: #c5bdce; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(17rem, 1fr); align-items: start; gap: 1rem; }
+    .panel { min-width: 0; padding: 1rem; border: 1px solid #474051; border-radius: .7rem; background: #201c29; }
+    #stage { position: relative; height: clamp(16rem, 48vh, 28rem); overflow: hidden; border-radius: .35rem; background: #15131b; }
+    #avatar-status { position: absolute; top: .7rem; left: .7rem; right: .7rem; width: fit-content; margin: 0; padding: .35rem .6rem; z-index: 1; color: #eeeaf6; background: #211a2cea; border-radius: .3rem; }
+    label { display: grid; gap: .35rem; margin: .75rem 0; }
+    input, button { font: inherit; }
+    input { min-width: 0; width: 100%; padding: .45rem; border-radius: .3rem; border: 1px solid #685c7a; background: #15131b; }
+    button { padding: .55rem .8rem; border-radius: .4rem; border: 1px solid #77678d; background: #302743; color: inherit; cursor: pointer; }
+    button:hover:not(:disabled) { background: #493763; }
+    button:disabled { opacity: .5; cursor: default; }
+    button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid #d1b7ff; outline-offset: 2px; }
+    .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .9rem; }
+    .results { margin-top: 1rem; }
+    #runs { display: grid; gap: .5rem; padding-left: 1.35rem; margin-bottom: 0; }
+    #runs li { overflow-wrap: anywhere; }
+    #onset { font-variant-numeric: tabular-nums; min-height: 1.55em; }
+    @media (max-width: 45rem) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+  <script type="module" src="/js/avatar/lab.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Avatar lip-sync lab</h1>
+    <p class="muted">Play the same clip through Perxona’s two audio APIs and through the call’s local Web Audio player.</p>
+    <div class="layout">
+      <section class="panel" aria-label="Avatar preview">
+        <div id="stage"><p id="avatar-status" role="status">Loading configuration…</p></div>
+        <div class="actions">
+          <button id="avatar-retry" type="button" hidden>Retry avatar</button>
+          <button id="catalog-nod" type="button" hidden>Try catalog nod</button>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="clip-heading">
+        <h2 id="clip-heading">Probe clip</h2>
+        <label>MP3 file <input id="audio-file" type="file" accept="audio/mpeg,.mp3"></label>
+        <label>Alignment JSON <input id="alignment-file" type="file" accept="application/json,.json"></label>
+        <label>Or select a probe by URL <input id="probe-url" type="text" list="probe-samples" placeholder="/probes/clip.mp3"></label>
+        <datalist id="probe-samples">
+          <option value="/probes/flash-ja-1.mp3">
+          <option value="/probes/flash-ja-2.mp3">
+          <option value="/probes/flash-auto-1.mp3">
+          <option value="/probes/flash-auto-2.mp3">
+          <option value="/probes/v4-turbo-1.mp3">
+          <option value="/probes/v4-turbo-2.mp3">
+        </datalist>
+        <label>Spoken text <input id="spoken-text" type="text" placeholder="Used if the JSON does not provide text"></label>
+        <p class="muted">For a probe URL, the lab also looks for the adjacent <code>.json</code> file. Alignment is optional for local playback.</p>
+        <div class="actions">
+          <button type="button" data-method="direct" disabled>Play Direct</button>
+          <button type="button" data-method="withAudio" disabled>Play With Audio</button>
+          <button type="button" data-method="local" disabled>Play Web Audio</button>
+          <button id="stop" type="button" disabled>Stop</button>
+        </div>
+        <p id="onset" role="status">Ready for a clip.</p>
+      </section>
+    </div>
+    <section class="panel results" aria-labelledby="results-heading">
+      <h2 id="results-heading">Playback measurements</h2>
+      <p class="muted">Record the stage and system audio together at high frame rate to compare audible and visible onset. Check an early and a late syllable for drift. Use the Network panel with Preserve log to capture WebSockets and requests that finish after playback.</p>
+      <p class="muted">SDK onset is a playback event. Web Audio onset is a device output estimate. The mouth measurement is the first mouth command above threshold.</p>
+      <ol id="runs"></ol>
+    </section>
+  </main>
+</body>
+</html>
